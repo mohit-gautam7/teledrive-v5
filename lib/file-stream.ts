@@ -157,7 +157,10 @@ function buildChunkStream(
 /** A file too big for one message, stored as several in the user's own Telegram. */
 export function isSplitAccountFile(file: Pick<StreamableFile, "backend" | "telegramMessageId" | "isChunked" | "uploadStatus" | "chunks">) {
   return file.backend === "mtproto" && !file.telegramMessageId && file.isChunked &&
-    file.uploadStatus === "complete" && file.chunks.length > 0;
+    file.uploadStatus === "complete" && file.chunks.length > 0 &&
+    // Pieces are real messages in the user's own account, never bot chunks or
+    // relay placeholders (message id 0).
+    file.chunks.every(c => !c.telegramFileId && c.telegramMsgId > 0);
 }
 
 /**

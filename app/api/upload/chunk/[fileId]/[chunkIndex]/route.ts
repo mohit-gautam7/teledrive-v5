@@ -7,6 +7,7 @@ import { userMtprotoSession } from "@/lib/mtproto-session";
 import { jsonError } from "@/lib/api-response";
 import { rateLimit } from "@/lib/rate-limit";
 import { CHUNK_SIZE, MTPROTO_PART_SIZE } from "@/lib/upload-config";
+import { DIRECT_MAX_BYTES } from "@/lib/direct-parts";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -35,6 +36,15 @@ export async function POST(
     });
     if (!file) {
       return NextResponse.json({ error: "Upload session not found." }, { status: 404 });
+    }
+    // The relay stores a file as ONE Telegram message, so it cannot carry one
+    // past 2,000 MiB; those are split and uploaded straight from the browser.
+    // Refused on the first chunk rather than after the whole file has crossed.
+    if (file.backend === "mtproto" && Number(file.size) > DIRECT_MAX_BYTES) {
+      return NextResponse.json(
+        { error: "Files over 2 GB upload only straight from the browser (Direct upload), not through the file server." },
+        { status: 413 }
+      );
     }
     if (chunkIndex >= file.totalChunks) {
       return NextResponse.json({ error: "chunkIndex out of range." }, { status: 400 });
