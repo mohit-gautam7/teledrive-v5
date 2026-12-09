@@ -1,6 +1,6 @@
 # TeleDrive — your cloud drive, stored in your own Telegram
 
-**Live site:** https://teledrive-codex1.vercel.app
+**Live site:** https://teledrive-files.vercel.app
 
 TeleDrive looks and works like Google Drive, but every file is kept in **your
 own Telegram account**. Telegram gives each account free, unlimited cloud

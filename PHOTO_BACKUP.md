@@ -1,6 +1,6 @@
 # Photo and folder backup
 
-Open **Settings** in [TeleDrive](https://teledrive-codex.vercel.app).
+Open **Settings** in [TeleDrive](https://teledrive-files.vercel.app).
 
 ## Android app: photo and video backup
 
