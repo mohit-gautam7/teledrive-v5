@@ -9,6 +9,7 @@ import {
   startQrLogin,
   pollQrLogin,
   startPhoneLogin,
+  resendPhoneCode,
   signInWithCode,
   signInWithPassword
 } from "@/lib/telegram-user";
@@ -38,7 +39,8 @@ const body = z.union([
   z.object({ action: z.literal("qr-start") }),
   z.object({ action: z.literal("qr-poll") }),
   z.object({ action: z.literal("phone-start"), phone: z.string().min(5).max(20) }),
-  z.object({ action: z.literal("phone-code"), code: z.string().min(3).max(10) }),
+  z.object({ action: z.literal("phone-resend") }),
+  z.object({ action: z.literal("phone-code"), code: z.string().trim().min(3).max(64) }),
   z.object({ action: z.literal("password"), password: z.string().min(1) }),
   z.object({ action: z.literal("unlink") })
 ]);
@@ -100,9 +102,9 @@ export async function POST(request: NextRequest) {
     }
 
     if (input.action === "phone-start") {
-      const { pendingSession, phoneCodeHash, delivery } = await startPhoneLogin(input.phone);
+      const { pendingSession, phoneCodeHash, delivery, hint, canResend } = await startPhoneLogin(input.phone);
       await savePendingLogin(user.id, pendingSession, phoneCodeHash, input.phone);
-      return NextResponse.json({ status: "code-sent", delivery });
+      return NextResponse.json({ status: "code-sent", delivery, hint, canResend });
     }
 
     const pending = await readPendingLogin(user.id);
@@ -137,6 +139,15 @@ export async function POST(request: NextRequest) {
         qrUrl: result.qrUrl,
         expiresAt: result.expiresAt
       });
+    }
+
+    if (input.action === "phone-resend") {
+      if (!pending.hash || !pending.phone) {
+        return NextResponse.json({ error: "Request a new code first." }, { status: 409 });
+      }
+      const sent = await resendPhoneCode(pending.session, pending.phone, pending.hash);
+      await savePendingLogin(user.id, sent.pendingSession, sent.phoneCodeHash, pending.phone);
+      return NextResponse.json({ status: "code-sent", delivery: sent.delivery, hint: sent.hint, canResend: sent.canResend });
     }
 
     if (input.action === "phone-code") {

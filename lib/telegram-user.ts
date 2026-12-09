@@ -512,19 +512,40 @@ export function normalisePhone(input: string) {
   return digits ? `+${digits}` : "";
 }
 
-/** Which channel Telegram used for the login code. */
-export type CodeDelivery = "app" | "sms" | "call" | "other";
+/**
+ * Which channel Telegram used for the login code.
+ *
+ * Telegram picks it, and these days it is often not the app or a plain SMS:
+ * accounts with a login email get the code by email, some numbers get it via
+ * Fragment, and some accounts must add a login email before any code is sent.
+ * Everything used to fall through to "app", which sent people to look in the
+ * wrong place for a code that was in their inbox — or did not exist at all.
+ */
+export type CodeDelivery =
+  | "app" | "sms" | "sms-word" | "call" | "email" | "fragment" | "setup-email" | "other";
+export type SentCodeInfo = { delivery: CodeDelivery; hint?: string; canResend: boolean };
 
-function describeDelivery(type: unknown): CodeDelivery {
-  if (type instanceof Api.auth.SentCodeTypeApp) return "app";
-  if (type instanceof Api.auth.SentCodeTypeSms) return "sms";
-  if (type instanceof Api.auth.SentCodeTypeCall) return "call";
-  return "other";
+function describeSentCode(sent: Api.auth.SentCode): SentCodeInfo {
+  const type = sent.type;
+  const canResend = Boolean(sent.nextType);
+  if (type instanceof Api.auth.SentCodeTypeApp) return { delivery: "app", canResend };
+  if (type instanceof Api.auth.SentCodeTypeSms || type instanceof Api.auth.SentCodeTypeFirebaseSms) return { delivery: "sms", canResend };
+  if (type instanceof Api.auth.SentCodeTypeSmsWord || type instanceof Api.auth.SentCodeTypeSmsPhrase) {
+    return { delivery: "sms-word", hint: type.beginning, canResend };
+  }
+  if (type instanceof Api.auth.SentCodeTypeCall || type instanceof Api.auth.SentCodeTypeFlashCall || type instanceof Api.auth.SentCodeTypeMissedCall) {
+    return { delivery: "call", canResend };
+  }
+  // The pattern is Telegram's own masked form of the user's email (e.g. "m***@gmail.com").
+  if (type instanceof Api.auth.SentCodeTypeEmailCode) return { delivery: "email", hint: type.emailPattern, canResend };
+  if (type instanceof Api.auth.SentCodeTypeFragmentSms) return { delivery: "fragment", hint: type.url, canResend };
+  if (type instanceof Api.auth.SentCodeTypeSetUpEmailRequired) return { delivery: "setup-email", canResend: false };
+  return { delivery: "other", canResend };
 }
 
 export async function startPhoneLogin(
   phone: string
-): Promise<{ pendingSession: string; phoneCodeHash: string; delivery: CodeDelivery }> {
+): Promise<{ pendingSession: string; phoneCodeHash: string } & SentCodeInfo> {
   const { apiId, apiHash } = apiCredentials();
   const client = await connectFresh();
   try {
@@ -545,16 +566,30 @@ export async function startPhoneLogin(
     // SMS when the account has any active session. Reporting which one removes
     // the most common confusion — "no code arrived" is usually a code sitting
     // unread in Telegram itself.
-    const delivery = describeDelivery(sent.type);
-    tgLog("SendCode ok, delivery=", delivery, "dc=", currentDc(client));
-    return {
-      pendingSession: (client.session as StringSession).save(),
-      phoneCodeHash: sent.phoneCodeHash,
-      delivery
-    };
+    const info = describeSentCode(sent);
+    // Always logged (no number, no code): "the code never came" is undiagnosable otherwise.
+    console.info("[tg-login] code sent via", sent.type.className, "next:", sent.nextType?.className ?? "none");
+    return { pendingSession: (client.session as StringSession).save(), phoneCodeHash: sent.phoneCodeHash, ...info };
   } finally {
     await retire(client);
   }
+}
+
+/**
+ * Ask Telegram to send the code again by its next channel (usually SMS or a
+ * call), for when the first one never showed up. Invalidates the old code.
+ */
+export async function resendPhoneCode(
+  pendingSession: string,
+  phone: string,
+  phoneCodeHash: string
+): Promise<{ pendingSession: string; phoneCodeHash: string } & SentCodeInfo> {
+  const client = await connect(pendingSession);
+  const sent = await client.invoke(new Api.auth.ResendCode({ phoneNumber: normalisePhone(phone), phoneCodeHash }));
+  if (!(sent instanceof Api.auth.SentCode)) throw new Error("Telegram could not send another code.");
+  const info = describeSentCode(sent);
+  console.info("[tg-login] code re-sent via", sent.type.className, "next:", sent.nextType?.className ?? "none");
+  return { pendingSession: (client.session as StringSession).save(), phoneCodeHash: sent.phoneCodeHash, ...info };
 }
 
 export type Authorized = { status: "authorized"; session: string; userId: string; premium: boolean; name: string; username?: string | null };
