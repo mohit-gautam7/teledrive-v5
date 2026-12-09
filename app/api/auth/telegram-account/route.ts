@@ -22,6 +22,7 @@ import {
   signInWithPassword,
   startBotChat,
   startPhoneLogin,
+  resendPhoneCode,
   startQrLogin,
   type Authorized
 } from "@/lib/telegram-user";
@@ -48,7 +49,9 @@ const body = z.union([
   z.object({ action: z.literal("qr-start") }),
   z.object({ action: z.literal("qr-poll") }),
   z.object({ action: z.literal("phone-start"), phone: z.string().min(5).max(20) }),
-  z.object({ action: z.literal("phone-code"), code: z.string().min(3).max(10) }),
+  z.object({ action: z.literal("phone-resend") }),
+  // Word/phrase SMS codes are not digits, so allow a little more than a number.
+  z.object({ action: z.literal("phone-code"), code: z.string().trim().min(3).max(64) }),
   z.object({ action: z.literal("password"), password: z.string().min(1).max(256) })
 ]);
 
@@ -146,8 +149,8 @@ export async function POST(request: NextRequest) {
       // across the route, which a rotated header cannot get round.
       rateLimit(`tg-account-code:${ip}`, 5, 10 * 60_000);
       rateLimit("tg-account-code:all", 60, 10 * 60_000);
-      const { pendingSession, phoneCodeHash, delivery } = await startPhoneLogin(input.phone);
-      return keepPending(NextResponse.json({ status: "code-sent", delivery }), {
+      const { pendingSession, phoneCodeHash, delivery, hint, canResend } = await startPhoneLogin(input.phone);
+      return keepPending(NextResponse.json({ status: "code-sent", delivery, hint, canResend }), {
         session: pendingSession,
         hash: phoneCodeHash,
         phone: input.phone
@@ -168,6 +171,18 @@ export async function POST(request: NextRequest) {
       return keepPending(
         NextResponse.json({ status: "pending", state: result.state ?? "waiting", qrUrl: result.qrUrl, expiresAt: result.expiresAt }),
         { session: result.pendingSession }
+      );
+    }
+
+    if (input.action === "phone-resend") {
+      if (!pending.hash || !pending.phone) {
+        return NextResponse.json({ error: "Request a new code first." }, { status: 409 });
+      }
+      rateLimit(`tg-account-code:${ip}`, 5, 10 * 60_000);
+      const sent = await resendPhoneCode(pending.session, pending.phone, pending.hash);
+      return keepPending(
+        NextResponse.json({ status: "code-sent", delivery: sent.delivery, hint: sent.hint, canResend: sent.canResend }),
+        { session: sent.pendingSession, hash: sent.phoneCodeHash, phone: pending.phone }
       );
     }
 
