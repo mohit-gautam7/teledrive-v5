@@ -905,7 +905,7 @@ export default function DriveApp({ user }: { user: { name: string; username?: st
       const usable = incoming.filter(p => p.file.size > 0);
       const tooLarge = usable.find(p => p.file.size > maxBytes);
       if (tooLarge) {
-        toast.error(`"${tooLarge.file.name}" is larger than the ${formatBytes(maxBytes)} limit Telegram allows.`);
+        toast.error(`"${tooLarge.file.name}" is larger than the ${formatBytes(maxBytes)} per-file limit.`);
         return false;
       }
       if (!usable.length) {

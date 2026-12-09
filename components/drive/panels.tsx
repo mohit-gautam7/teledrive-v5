@@ -990,7 +990,7 @@ export function SettingsPanel({ link, onLinkChanged, user }: {
 
       <section className="panel p-5">
         <h2 className="display t-h2">Limits</h2>
-        <p className="t-sm mt-1" style={{ color: "var(--text-3)" }}>Set by Telegram, not TeleDrive.</p>
+        <p className="t-sm mt-1" style={{ color: "var(--text-3)" }}>Files over 2 GB are stored in Telegram as parts and come back as one.</p>
         <ul className="mt-4 grid grid-cols-3 gap-2">
           {([
             [Layers, "Smallest", "1 byte"],

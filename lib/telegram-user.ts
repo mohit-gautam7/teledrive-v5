@@ -682,6 +682,37 @@ export async function verifyStoredDocument(
   }
 }
 
+/**
+ * verifyStoredDocument for the pieces of a split file, over ONE connection and
+ * one lookup per 100 messages, instead of a connection per piece. Returns the
+ * index of the first bad piece and why, or null when every piece matches.
+ */
+export async function verifyStoredDocuments(
+  session: string,
+  parts: Array<{ msgId: number; size: number }>
+): Promise<{ index: number; reason: string } | null> {
+  const client = build(session);
+  silenceBackgroundErrors(client);
+  try {
+    await withTimeout(client.connect(), 15_000, "Telegram connect");
+    for (let start = 0; start < parts.length; start += 100) {
+      const batch = parts.slice(start, start + 100);
+      const messages = await withTimeout(client.getMessages("me", { ids: batch.map(p => p.msgId) }), 20_000, "Telegram lookup");
+      for (let i = 0; i < batch.length; i++) {
+        const media = messages[i]?.media;
+        if (!(media instanceof Api.MessageMediaDocument) || !(media.document instanceof Api.Document)) {
+          return { index: start + i, reason: `Message ${batch[i].msgId} does not hold a document.` };
+        }
+        const size = Number(media.document.size);
+        if (size !== batch[i].size) return { index: start + i, reason: `Stored ${size} bytes, expected ${batch[i].size}.` };
+      }
+    }
+    return null;
+  } finally {
+    void retire(client);
+  }
+}
+
 async function checkDocument(client: TelegramClient, msgId: number, expectedSize: number): Promise<{ ok: true } | { ok: false; reason: string }> {
   const messages = await client.getMessages("me", { ids: [msgId] });
   const media = messages[0]?.media;

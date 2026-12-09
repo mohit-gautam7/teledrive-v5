@@ -6,7 +6,7 @@ import { toPublicFile } from "@/lib/file-router";
 import { jsonError } from "@/lib/api-response";
 import { rateLimit } from "@/lib/rate-limit";
 import { aiEnabled } from "@/lib/feature-flags";
-import { verifyStoredDocument } from "@/lib/telegram-user";
+import { verifyStoredDocument, verifyStoredDocuments } from "@/lib/telegram-user";
 import { userMtprotoSession } from "@/lib/mtproto-session";
 import { DIRECT_MAX_BYTES } from "@/lib/direct-parts";
 import type { File } from "@prisma/client";
@@ -148,15 +148,12 @@ async function confirmSplit(userId: string, file: File, msgIds: number[]) {
   const session = await userMtprotoSession(userId);
   if (!session) return NextResponse.json({ error: "Your Telegram account is no longer linked." }, { status: 409 });
 
-  // Each check opens its own short connection, so they can run side by side
-  // and a 5-part file still fits in one function's time limit.
-  const checks = await Promise.all(msgIds.map((id, i) => verifyStoredDocument(session, id, sizes[i])));
-  const bad = checks.findIndex(check => !check.ok);
-  if (bad >= 0) {
-    const reason = (checks[bad] as { reason?: string }).reason ?? "";
-    console.warn("[upload/direct] rejected part", bad + 1, "message", msgIds[bad], "-", reason);
+  // One connection and one lookup per 100 pieces, however many pieces there are.
+  const bad = await verifyStoredDocuments(session, msgIds.map((msgId, i) => ({ msgId, size: sizes[i] })));
+  if (bad) {
+    console.warn("[upload/direct] rejected part", bad.index + 1, "message", msgIds[bad.index], "-", bad.reason);
     return NextResponse.json(
-      { error: `Telegram does not have part ${bad + 1} where the browser said it did. ${reason}` },
+      { error: `Telegram does not have part ${bad.index + 1} where the browser said it did. ${bad.reason}` },
       { status: 409 }
     );
   }
